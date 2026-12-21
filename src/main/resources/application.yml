@@ -1,0 +1,25 @@
+server:
+  port: 8084
+spring:
+  application:
+    name: ms-persona
+  r2dbc:
+    url: r2dbc:mysql://localhost:3306/persona_db
+    username: root
+    password: root
+  sql:
+    init:
+      mode: always
+services:
+  bootcamp:
+    url: http://localhost:8083
+  reporte:
+    url: http://localhost:8085
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
