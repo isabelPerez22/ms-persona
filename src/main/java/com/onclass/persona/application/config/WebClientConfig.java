@@ -1,14 +1,18 @@
 package com.onclass.persona.application.config;
 
-import org.springframework.beans.factory.annotation.Value;
+import com.onclass.persona.infrastructure.adapters.webclient.config.BootcampClientProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.reactive.function.client.WebClient;
 
+/** El WebClient de ms-reporte ({@code services.reporte.url}) se agregará con su historia de usuario. */
 @Configuration
+@EnableConfigurationProperties(BootcampClientProperties.class)
 public class WebClientConfig {
 
-    @Value("${services.bootcamp.url}")
-    private String bootcampUrl;
-
-    @Value("${services.reporte.url}")
-    private String reporteUrl;
+    @Bean
+    public WebClient bootcampWebClient(WebClient.Builder webClientBuilder, BootcampClientProperties properties) {
+        return webClientBuilder.baseUrl(properties.url()).build();
+    }
 }

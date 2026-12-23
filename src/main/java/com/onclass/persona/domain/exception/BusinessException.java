@@ -12,4 +12,12 @@ public class BusinessException extends RuntimeException {
         super(technicalMessage.getMessage());
         this.technicalMessage = technicalMessage;
     }
+
+    /**
+     * @param detalle información adicional para el cliente; se agrega al mensaje de la respuesta
+     */
+    public BusinessException(TechnicalMessage technicalMessage, String detalle) {
+        super(technicalMessage.getMessage() + ": " + detalle);
+        this.technicalMessage = technicalMessage;
+    }
 }

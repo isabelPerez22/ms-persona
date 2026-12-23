@@ -18,10 +18,16 @@ repositories {
     mavenCentral()
 }
 
+ext {
+    mockWebServerVersion = '5.5.1'
+    coberturaMinima = 0.80
+}
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-r2dbc'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-webclient'
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
     implementation 'org.springdoc:springdoc-openapi-starter-webflux-ui:3.0.0'
     compileOnly 'org.projectlombok:lombok'
@@ -33,6 +39,12 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webflux-test'
     testImplementation 'io.projectreactor:reactor-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-mysql'
+    testImplementation 'org.testcontainers:testcontainers-r2dbc'
+    testImplementation "com.squareup.okhttp3:mockwebserver3:${mockWebServerVersion}"
+    testRuntimeOnly 'com.mysql:mysql-connector-j'
     testCompileOnly 'org.projectlombok:lombok'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testAnnotationProcessor 'org.projectlombok:lombok'
@@ -49,4 +61,27 @@ jacocoTestReport {
         html.required = true
         xml.required = true
     }
+}
+
+// Cada capa debe alcanzar la cobertura mínima por separado, para que una no compense a la otra
+['domain', 'infrastructure'].each { capa ->
+    def verificacion = tasks.register("verificarCobertura${capa.capitalize()}", JacocoCoverageVerification) {
+        group = 'verification'
+        description = "Verifica la cobertura mínima de la capa ${capa}"
+        dependsOn tasks.named('test')
+        executionData tasks.named('test').get()
+        sourceDirectories.from(sourceSets.main.java.srcDirs)
+        classDirectories.from(sourceSets.main.output.classesDirs.asFileTree.matching {
+            include "com/onclass/persona/${capa}/**"
+        })
+        violationRules {
+            rule {
+                limit {
+                    counter = 'LINE'
+                    minimum = coberturaMinima
+                }
+            }
+        }
+    }
+    tasks.named('check') { dependsOn verificacion }
 }
