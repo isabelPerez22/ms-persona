@@ -11,5 +11,6 @@ CREATE TABLE IF NOT EXISTS persona_bootcamp (
   bootcamp_id BIGINT NOT NULL,
   fecha_inscripcion DATETIME NOT NULL,
   PRIMARY KEY (persona_id, bootcamp_id),
+  INDEX idx_persona_bootcamp_bootcamp_id (bootcamp_id),
   CONSTRAINT fk_persona_bootcamp_persona FOREIGN KEY (persona_id) REFERENCES personas(id)
 );

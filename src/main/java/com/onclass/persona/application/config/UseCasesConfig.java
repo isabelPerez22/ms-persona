@@ -5,6 +5,7 @@ import com.onclass.persona.domain.api.PersonaServicePort;
 import com.onclass.persona.domain.spi.BootcampClientPort;
 import com.onclass.persona.domain.spi.InscripcionPersistencePort;
 import com.onclass.persona.domain.spi.PersonaPersistencePort;
+import com.onclass.persona.domain.spi.ReporteClientPort;
 import com.onclass.persona.domain.spi.TransaccionPort;
 import com.onclass.persona.domain.usecase.InscripcionUseCase;
 import com.onclass.persona.domain.usecase.PersonaUseCase;
@@ -26,8 +27,9 @@ public class UseCasesConfig {
                                                          InscripcionPersistencePort inscripcionPersistencePort,
                                                          BootcampClientPort bootcampClientPort,
                                                          TransaccionPort transaccionPort,
+                                                         ReporteClientPort reporteClientPort,
                                                          Clock clock) {
         return new InscripcionUseCase(personaPersistencePort, inscripcionPersistencePort, bootcampClientPort,
-                transaccionPort, clock);
+                transaccionPort, reporteClientPort, clock);
     }
 }

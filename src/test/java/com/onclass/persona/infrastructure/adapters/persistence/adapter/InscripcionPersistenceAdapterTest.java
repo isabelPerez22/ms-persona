@@ -75,6 +75,24 @@ class InscripcionPersistenceAdapterTest {
     }
 
     @Test
+    void countByBootcampId_retornaElTotal() {
+        // Given
+        simularConteo(Mono.just(8L));
+
+        // When / Then
+        StepVerifier.create(adapter.countByBootcampId(3L)).expectNext(8L).verifyComplete();
+    }
+
+    @Test
+    void countByBootcampId_cuandoFallaLaBase_fallaConErrorInterno() {
+        // Given
+        simularConteo(Mono.error(SIN_CONEXION));
+
+        // When / Then
+        verificarErrorInterno(adapter.countByBootcampId(3L));
+    }
+
+    @Test
     void save_retornaLaInscripcionGuardada() {
         // Given
         when(entityOperations.insert(ENTITY)).thenReturn(Mono.just(ENTITY));
@@ -94,6 +112,10 @@ class InscripcionPersistenceAdapterTest {
 
     private void simularInscripciones(Flux<PersonaBootcampEntity> inscripciones) {
         when(entityOperations.select(any(Query.class), eq(PersonaBootcampEntity.class))).thenReturn(inscripciones);
+    }
+
+    private void simularConteo(Mono<Long> total) {
+        when(entityOperations.count(any(Query.class), eq(PersonaBootcampEntity.class))).thenReturn(total);
     }
 
     private static void verificarErrorInterno(Mono<?> resultado) {

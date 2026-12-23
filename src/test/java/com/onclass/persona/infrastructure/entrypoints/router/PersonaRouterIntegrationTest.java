@@ -9,12 +9,14 @@ import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
+import mockwebserver3.SocketEffect;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -53,8 +56,9 @@ import java.util.stream.Stream;
 import static com.onclass.persona.infrastructure.entrypoints.router.PersonaRouter.INSCRIPCIONES_PATH;
 import static com.onclass.persona.infrastructure.entrypoints.router.PersonaRouter.PERSONAS_PATH;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
-/** Contexto completo con MySQL en Testcontainers y ms-bootcamp simulado, con las tablas limpias en cada test. */
+/** Contexto completo con MySQL en Testcontainers y ms-bootcamp y ms-reporte simulados, con las tablas limpias en cada test. */
 @SpringBootTest
 @Import({TestcontainersConfiguration.class, PersonaRouterIntegrationTest.RelojFijo.class})
 @ExtendWith(OutputCaptureExtension.class)
@@ -69,9 +73,13 @@ class PersonaRouterIntegrationTest {
     private static final Bootcamp BACKEND = new Bootcamp(1L, "Backend", LocalDate.of(2027, 2, 1), 4);
     private static final Bootcamp CRUZADO = new Bootcamp(2L, "Datos", LocalDate.of(2027, 2, 15), 4);
     private static final long ID_INEXISTENTE = 999_999_999L;
+    /** Corta para que los reintentos a ms-reporte terminen pronto. */
+    private static final String ESPERA_INICIAL_REPORTE = "10ms";
+    private static final long ESPERA_MAXIMA_SEGUNDOS = 5;
 
     private static final Map<Long, Bootcamp> CATALOGO = new ConcurrentHashMap<>();
     private static MockWebServer servidorBootcamps;
+    private static MockWebServer servidorReportes;
 
     @Autowired
     private R2dbcEntityTemplate entityTemplate;
@@ -82,15 +90,20 @@ class PersonaRouterIntegrationTest {
     private WebTestClient webTestClient;
     private int peticionesPrevias;
 
-    // Sin cierre explícito: el contexto de Spring queda en caché apuntando a este servidor
+    // Sin cierre explícito: el contexto de Spring queda en caché apuntando a estos servidores
     @DynamicPropertySource
-    static void configurarServicioDeBootcamps(DynamicPropertyRegistry registry) throws IOException {
+    static void configurarServiciosExternos(DynamicPropertyRegistry registry) throws IOException {
         if (servidorBootcamps == null) {
             servidorBootcamps = new MockWebServer();
             servidorBootcamps.start();
+            servidorReportes = new MockWebServer();
+            servidorReportes.start();
         }
         registry.add("services.bootcamp.url",
                 () -> "http://" + servidorBootcamps.getHostName() + ":" + servidorBootcamps.getPort());
+        registry.add("services.reporte.url",
+                () -> "http://" + servidorReportes.getHostName() + ":" + servidorReportes.getPort());
+        registry.add("services.reporte.espera-inicial", () -> ESPERA_INICIAL_REPORTE);
     }
 
     @BeforeEach
@@ -99,6 +112,7 @@ class PersonaRouterIntegrationTest {
         peticionesPrevias = servidorBootcamps.getRequestCount();
         CATALOGO.clear();
         responderCon(PersonaRouterIntegrationTest::responderDesdeCatalogo);
+        responderReportesCon(peticion -> new MockResponse.Builder().code(200).build());
         StepVerifier.create(entityTemplate.delete(PersonaBootcampEntity.class).all()
                         .then(entityTemplate.delete(PersonaEntity.class).all()))
                 .expectNextCount(1)
@@ -307,6 +321,64 @@ class PersonaRouterIntegrationTest {
     }
 
     @Test
+    void inscribir_enviaAMsReporteElTotalDeInscritosDelBootcamp() throws Exception {
+        // Given: un id propio, porque ms-reporte simulado es compartido y recibe envíos de otros tests
+        Bootcamp bootcamp = new Bootcamp(801L, "Total", BACKEND.fechaLanzamiento(), 4);
+        Bootcamp otro = new Bootcamp(802L, "Otro", bootcamp.fechaFin(), 4);
+        publicar(bootcamp, otro);
+        Long primera = crearPersona();
+        Long segunda = crearPersona("luis.perez@example.com");
+        inscribir(primera, otro.id()).expectStatus().isCreated();
+
+        // When / Then
+        inscribir(primera, bootcamp.id()).expectStatus().isCreated();
+        verificarCantidadEnviada(bootcamp.id(), 1);
+        inscribir(segunda, bootcamp.id()).expectStatus().isCreated();
+        verificarCantidadEnviada(bootcamp.id(), 2);
+    }
+
+    @Test
+    void inscribir_conMsReporteLento_responde201SinEsperarlo() throws Exception {
+        // Given: ms-reporte no responde hasta que el test lo libere
+        Bootcamp bootcamp = new Bootcamp(803L, "Lento", BACKEND.fechaLanzamiento(), 4);
+        publicar(bootcamp);
+        CountDownLatch liberarReportes = new CountDownLatch(1);
+        responderReportesCon(peticion -> {
+            liberarReportes.await();
+            return new MockResponse.Builder().code(200).build();
+        });
+
+        try {
+            // When / Then: el 201 llega con ms-reporte todavía retenido
+            inscribir(crearPersona(), bootcamp.id()).expectStatus().isCreated();
+            liberarReportes.countDown();
+            verificarCantidadEnviada(bootcamp.id(), 1);
+        } finally {
+            liberarReportes.countDown();
+        }
+    }
+
+    @Test
+    void inscribir_conMsReporteCaido_responde201YConservaLaInscripcion(CapturedOutput output) {
+        // Given
+        Bootcamp bootcamp = new Bootcamp(804L, "Sin reporte", BACKEND.fechaLanzamiento(), 4);
+        publicar(bootcamp);
+        Long personaId = crearPersona();
+        responderReportesCon(peticion -> new MockResponse.Builder()
+                .onResponseStart(new SocketEffect.CloseSocket()).build());
+
+        // When
+        inscribir(personaId, bootcamp.id()).expectStatus().isCreated();
+
+        // Then
+        await().untilAsserted(() -> assertThat(output)
+                .contains("No se pudo enviar la cantidad de inscritos del bootcamp con id " + bootcamp.id()));
+        assertThat(output.getAll()).doesNotContain(CORREO, NOMBRE);
+        assertThat(buscarInscripciones()).containsExactly(
+                new PersonaBootcampEntity(personaId, bootcamp.id(), LocalDateTime.parse(FECHA_INSCRIPCION)));
+    }
+
+    @Test
     void apiDocs_documentaAmbasRutasConSusErrores() {
         webTestClient.get().uri("/v3/api-docs")
                 .exchange()
@@ -346,8 +418,12 @@ class PersonaRouterIntegrationTest {
     }
 
     private Long crearPersona() {
+        return crearPersona(CORREO);
+    }
+
+    private Long crearPersona(String correo) {
         List<Long> idGenerado = new ArrayList<>();
-        StepVerifier.create(entityTemplate.insert(new PersonaEntity(null, NOMBRE, CORREO)))
+        StepVerifier.create(entityTemplate.insert(new PersonaEntity(null, NOMBRE, correo)))
                 .consumeNextWith(persona -> idGenerado.add(persona.id()))
                 .verifyComplete();
         return idGenerado.get(0);
@@ -381,12 +457,32 @@ class PersonaRouterIntegrationTest {
                 .jsonPath("$.timestamp").exists();
     }
 
+    /** Omite los envíos de bootcamps de otros tests. */
+    private static void verificarCantidadEnviada(Long bootcampId, int esperada) throws Exception {
+        String ruta = "/api/reportes/bootcamps/" + bootcampId + "/inscritos";
+        RecordedRequest peticion;
+        do {
+            peticion = servidorReportes.takeRequest(ESPERA_MAXIMA_SEGUNDOS, TimeUnit.SECONDS);
+            assertThat(peticion).as("envío a " + ruta).isNotNull();
+        } while (!peticion.getUrl().encodedPath().equals(ruta));
+        assertThat(peticion.getMethod()).isEqualTo("PUT");
+        JSONAssert.assertEquals("{\"cantidadPersonas\": %d}".formatted(esperada), peticion.getBody().utf8(), true);
+    }
+
     private static void publicar(Bootcamp... bootcamps) {
         Stream.of(bootcamps).forEach(bootcamp -> CATALOGO.put(bootcamp.id(), bootcamp));
     }
 
     private static void responderCon(Respuesta respuesta) {
-        servidorBootcamps.setDispatcher(new Dispatcher() {
+        servidorBootcamps.setDispatcher(crearDispatcher(respuesta));
+    }
+
+    private static void responderReportesCon(Respuesta respuesta) {
+        servidorReportes.setDispatcher(crearDispatcher(respuesta));
+    }
+
+    private static Dispatcher crearDispatcher(Respuesta respuesta) {
+        return new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest peticion) {
                 try {
@@ -395,7 +491,7 @@ class PersonaRouterIntegrationTest {
                     return new MockResponse.Builder().code(500).build();
                 }
             }
-        });
+        };
     }
 
     /** Igual que ms-bootcamp: devuelve solo los ids solicitados que existen. */
