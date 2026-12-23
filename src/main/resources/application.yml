@@ -1,20 +1,28 @@
 server:
-  port: 8084
+  port: ${SERVER_PORT:8084}
+app:
+  # Define qué día es "hoy" y la hora de las inscripciones, sin depender de la zona del servidor
+  zona-horaria: America/Bogota
 spring:
   application:
     name: ms-persona
+  jackson:
+    deserialization:
+      # Rechaza decimales en los campos enteros en lugar de truncarlos
+      accept-float-as-int: false
   r2dbc:
-    url: r2dbc:mysql://localhost:3306/persona_db
-    username: root
-    password: root
+    url: ${DB_URL:r2dbc:mysql://localhost:3306/persona_db}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
   sql:
     init:
       mode: always
 services:
   bootcamp:
-    url: http://localhost:8083
+    url: ${BOOTCAMP_SERVICE_URL:http://localhost:8083}
+    timeout: ${BOOTCAMP_SERVICE_TIMEOUT:3s}
   reporte:
-    url: http://localhost:8085
+    url: ${REPORTE_SERVICE_URL:http://localhost:8085}
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

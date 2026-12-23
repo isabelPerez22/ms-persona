@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.server.ServerWebInputException;
+import org.springframework.web.server.UnsupportedMediaTypeStatusException;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -17,25 +19,28 @@ import java.time.Instant;
 public class ErrorHandlerUtil {
 
     public Mono<ServerResponse> handle(Throwable error) {
-        TechnicalMessage technicalMessage;
         if (error instanceof BusinessException businessException) {
-            technicalMessage = businessException.getTechnicalMessage();
-        } else if (error instanceof TechnicalException technicalException) {
-            technicalMessage = technicalException.getTechnicalMessage();
-        } else {
-            log.error("Error no controlado", error);
-            technicalMessage = TechnicalMessage.INTERNAL_ERROR;
+            return buildResponse(businessException.getTechnicalMessage(), businessException.getMessage());
         }
-        return buildResponse(technicalMessage);
+        if (error instanceof TechnicalException technicalException) {
+            return buildResponse(technicalException.getTechnicalMessage());
+        }
+        if (error instanceof ServerWebInputException || error instanceof UnsupportedMediaTypeStatusException) {
+            // Solo el tipo: el mensaje puede traer partes del cuerpo, como el correo
+            log.warn("Solicitud con cuerpo ilegible: {}", error.getClass().getSimpleName());
+            return buildResponse(TechnicalMessage.INVALID_REQUEST);
+        }
+        log.error("Error no controlado", error);
+        return buildResponse(TechnicalMessage.INTERNAL_ERROR);
     }
 
     private Mono<ServerResponse> buildResponse(TechnicalMessage technicalMessage) {
-        ErrorResponse body = new ErrorResponse(
-                technicalMessage.getCode(),
-                technicalMessage.getMessage(),
-                Instant.now());
+        return buildResponse(technicalMessage, technicalMessage.getMessage());
+    }
+
+    private Mono<ServerResponse> buildResponse(TechnicalMessage technicalMessage, String message) {
         return ServerResponse.status(technicalMessage.getHttpStatus())
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(body);
+                .bodyValue(new ErrorResponse(technicalMessage.getCode(), message, Instant.now()));
     }
 }
