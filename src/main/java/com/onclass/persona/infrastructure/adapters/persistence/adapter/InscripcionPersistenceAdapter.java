@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 public class InscripcionPersistenceAdapter implements InscripcionPersistencePort {
 
     private static final String PERSONA_ID = "personaId";
+    private static final String BOOTCAMP_ID = "bootcampId";
 
     private final R2dbcEntityOperations entityOperations;
     private final InscripcionEntityMapper inscripcionEntityMapper;
@@ -32,6 +33,14 @@ public class InscripcionPersistenceAdapter implements InscripcionPersistencePort
                 .collect(Collectors.toUnmodifiableSet())
                 .onErrorMap(NestedRuntimeException.class,
                         error -> ErrorPersistencia.aErrorInterno("buscar las inscripciones", error));
+    }
+
+    @Override
+    public Mono<Long> countByBootcampId(Long bootcampId) {
+        Query porBootcamp = Query.query(Criteria.where(BOOTCAMP_ID).is(bootcampId));
+        return entityOperations.count(porBootcamp, PersonaBootcampEntity.class)
+                .onErrorMap(NestedRuntimeException.class,
+                        error -> ErrorPersistencia.aErrorInterno("contar los inscritos", error));
     }
 
     @Override

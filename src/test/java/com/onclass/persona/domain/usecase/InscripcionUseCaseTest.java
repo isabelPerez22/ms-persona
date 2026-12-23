@@ -8,16 +8,20 @@ import com.onclass.persona.domain.model.Inscripcion;
 import com.onclass.persona.domain.spi.BootcampClientPort;
 import com.onclass.persona.domain.spi.InscripcionPersistencePort;
 import com.onclass.persona.domain.spi.PersonaPersistencePort;
+import com.onclass.persona.domain.spi.ReporteClientPort;
 import com.onclass.persona.domain.spi.TransaccionPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.time.Clock;
@@ -34,6 +38,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -63,6 +68,12 @@ class InscripcionUseCaseTest {
 
     @Mock
     private TransaccionPort transaccionPort;
+
+    @Mock
+    private ReporteClientPort reporteClientPort;
+
+    @Captor
+    private ArgumentCaptor<Mono<Long>> cantidadEnviada;
 
     private InscripcionUseCase useCase;
 
@@ -223,7 +234,8 @@ class InscripcionUseCaseTest {
                 .expectErrorSatisfies(error -> verificarBusinessException(error, TechnicalMessage.INVALID_BOOTCAMP_ID,
                         TechnicalMessage.INVALID_BOOTCAMP_ID.getMessage()))
                 .verify();
-        verifyNoInteractions(personaPersistencePort, inscripcionPersistencePort, bootcampClientPort, transaccionPort);
+        verifyNoInteractions(personaPersistencePort, inscripcionPersistencePort, bootcampClientPort, transaccionPort,
+                reporteClientPort);
     }
 
     @Test
@@ -301,9 +313,56 @@ class InscripcionUseCaseTest {
         verificarRechazo(TechnicalMessage.PERSONA_NOT_FOUND);
     }
 
+    @Test
+    void inscribir_exitosa_enviaElTotalDeInscritosDelBootcamp() {
+        // Given
+        prepararInscripcionExitosa();
+        when(inscripcionPersistencePort.countByBootcampId(NUEVO_ID)).thenReturn(Mono.just(8L));
+
+        // When
+        verificarInscripcionGuardada();
+
+        // Then
+        verify(reporteClientPort).enviarCantidadInscritos(eq(NUEVO_ID), cantidadEnviada.capture());
+        StepVerifier.create(cantidadEnviada.getValue()).expectNext(8L).verifyComplete();
+    }
+
+    @Test
+    void inscribir_enviaLaCantidadSoloDespuesDelCommit() {
+        // Given
+        prepararInscripcionExitosa();
+        Sinks.Empty<Void> commit = Sinks.empty();
+        when(transaccionPort.ejecutar(any())).thenAnswer(invocacion ->
+                invocacion.<Mono<Inscripcion>>getArgument(0).delayUntil(guardada -> commit.asMono()));
+
+        // When / Then
+        StepVerifier.create(useCase.inscribir(PERSONA_ID, NUEVO_ID))
+                .then(() -> {
+                    verify(inscripcionPersistencePort).save(any());
+                    verifyNoInteractions(reporteClientPort);
+                })
+                .then(commit::tryEmitEmpty)
+                .expectNextCount(1)
+                .verifyComplete();
+        verify(reporteClientPort).enviarCantidadInscritos(eq(NUEVO_ID), any());
+    }
+
+    @Test
+    void inscribir_cuandoFallaElCommit_noEnviaLaCantidad() {
+        // Given
+        prepararInscripcionExitosa();
+        when(transaccionPort.ejecutar(any())).thenAnswer(invocacion ->
+                invocacion.<Mono<Inscripcion>>getArgument(0)
+                        .then(Mono.error(new TechnicalException(TechnicalMessage.INTERNAL_ERROR))));
+
+        // When / Then
+        StepVerifier.create(useCase.inscribir(PERSONA_ID, NUEVO_ID)).verifyError(TechnicalException.class);
+        verifyNoInteractions(reporteClientPort);
+    }
+
     private InscripcionUseCase crearUseCase(ZoneId zona) {
         return new InscripcionUseCase(personaPersistencePort, inscripcionPersistencePort, bootcampClientPort,
-                transaccionPort, Clock.fixed(AHORA, zona));
+                transaccionPort, reporteClientPort, Clock.fixed(AHORA, zona));
     }
 
     private void prepararInscripcionExitosa(Bootcamp... inscritos) {
@@ -351,6 +410,7 @@ class InscripcionUseCaseTest {
 
     private void verificarNadaGuardado() {
         verify(inscripcionPersistencePort, never()).save(any());
+        verifyNoInteractions(reporteClientPort);
     }
 
     private static void verificarBusinessException(Throwable error, TechnicalMessage esperado, String mensaje) {

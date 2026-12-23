@@ -12,5 +12,7 @@ public interface InscripcionPersistencePort {
      */
     Mono<Set<Long>> findBootcampIdsByPersonaId(Long personaId);
 
+    Mono<Long> countByBootcampId(Long bootcampId);
+
     Mono<Inscripcion> save(Inscripcion inscripcion);
 }

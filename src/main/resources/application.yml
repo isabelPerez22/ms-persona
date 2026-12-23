@@ -23,6 +23,9 @@ services:
     timeout: ${BOOTCAMP_SERVICE_TIMEOUT:3s}
   reporte:
     url: ${REPORTE_SERVICE_URL:http://localhost:8085}
+    timeout: ${REPORTE_SERVICE_TIMEOUT:2s}
+    reintentos: ${REPORTE_SERVICE_REINTENTOS:3}
+    espera-inicial: ${REPORTE_SERVICE_ESPERA_INICIAL:500ms}
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

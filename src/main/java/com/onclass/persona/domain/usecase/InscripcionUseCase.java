@@ -7,6 +7,7 @@ import com.onclass.persona.domain.model.Inscripcion;
 import com.onclass.persona.domain.spi.BootcampClientPort;
 import com.onclass.persona.domain.spi.InscripcionPersistencePort;
 import com.onclass.persona.domain.spi.PersonaPersistencePort;
+import com.onclass.persona.domain.spi.ReporteClientPort;
 import com.onclass.persona.domain.spi.TransaccionPort;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
@@ -25,6 +26,7 @@ public class InscripcionUseCase implements InscripcionServicePort {
     private final InscripcionPersistencePort inscripcionPersistencePort;
     private final BootcampClientPort bootcampClientPort;
     private final TransaccionPort transaccionPort;
+    private final ReporteClientPort reporteClientPort;
     private final Clock clock;
 
     @Override
@@ -36,7 +38,10 @@ public class InscripcionUseCase implements InscripcionServicePort {
                 .then(Mono.defer(() -> inscripcionPersistencePort.findBootcampIdsByPersonaId(personaId)))
                 .flatMap(inscritos -> validarInscripcion(bootcampId, inscritos)
                         .then(Mono.defer(() -> transaccionPort.ejecutar(
-                                guardarSiNadaCambio(personaId, bootcampId, inscritos)))));
+                                guardarSiNadaCambio(personaId, bootcampId, inscritos)))))
+                // La transacción emite después del commit, así que el conteo ya incluye esta inscripción
+                .doOnNext(inscripcion -> reporteClientPort.enviarCantidadInscritos(
+                        bootcampId, inscripcionPersistencePort.countByBootcampId(bootcampId)));
     }
 
     // La llamada HTTP ocurre aquí, antes de abrir la transacción, para no retener el bloqueo mientras responde.
